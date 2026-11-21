@@ -24,6 +24,66 @@ claude plugin install quota-guard --marketplace starrythm/claude-quota-guard
 
 装好后，在终端或桌面客户端新开的会话里都会自动生效；输入 `/quota` 查看状态。
 
+## 流程机制（图示）
+
+### 整体架构
+
+每个 Code 会话是一个独立的进程，守卫在进程内运行。各会话之间不直接通信，只通过一份共享存储交换数据。
+
+```mermaid
+flowchart TB
+  subgraph SA["会话 A（claude.exe 进程）"]
+    EA["Claude 引擎<br/>推送额度读数、执行压缩"] <--> MA["额度守卫<br/>钩子 + 每 10 秒的定时器"]
+  end
+  subgraph SB["会话 B（claude.exe 进程）"]
+    EB["Claude 引擎"] <--> MB["额度守卫"]
+  end
+  MA <--> S[("共享存储<br/>账本 spend:* · 校准系数 · 实测花费 · 各会话暂停状态")]
+  MB <--> S
+  MA --> C["检查点存档<br/>~/.claude/quota-guard/checkpoints/*.md"]
+  MB --> C
+```
+
+### 一次暂停的完整周期
+
+只有“收尾”和“压缩”两步会调用模型、消耗额度；其余都只是本地读写。
+
+```mermaid
+stateDiagram-v2
+  direction TB
+  state "正常运行" as running
+  state "收尾" as finishing
+  state "排队压缩" as queued
+  state "压缩并存档" as compacting
+  state "暂停，等待重置" as paused
+  [*] --> running
+  running --> finishing: 推算用量 ≥ 检查点
+  finishing --> queued: 本轮回复结束
+  queued --> compacting: 会话空闲时引擎执行 /compact
+  compacting --> paused: 压缩完成
+  paused --> running: 重置 3 分钟后自动继续（或你先发消息）
+  note right of finishing: 拒绝工具调用，Claude 用一两句话停下
+  note right of compacting: 摘要末尾写检查点，另存一份文件
+  note right of paused: 拦下新消息，斜杠命令照常
+```
+
+### 检查点怎么算
+
+```mermaid
+flowchart TD
+  R["额度读数<br/>本会话 + 账本里其他会话的"] --> P["推算当前用量<br/>取最新读数、丢弃旧值、按消耗速度外推（最多 10 分钟）"]
+  U["每次请求的实测 token"] --> E["单次调用和压缩的花费<br/>按“模型 × 推理强度”分组平均"]
+  L["账本：所有会话的花费"] --> K["1% 额度 ≈ 多少钱<br/>额度涨幅 ÷ 总花费，取低分位数"]
+  E --> CP["检查点 = 100% − 预留（限 60%–97%）<br/>预留 = 收尾 + 压缩 + 其他会话的预留 + 突发 + 2%"]
+  K --> CP
+  P --> D{"推算用量 ≥ 检查点？"}
+  CP --> D
+  D -- 是 --> X["开始收尾"]
+  D -- 否 --> Y["继续工作"]
+```
+
+检查时机：每次响应后、每次工具调用前、从账本同步到其他会话的新读数时。
+
 ## 它怎么做
 
 1. **读额度**：每次 API 响应后，引擎都会报告 5 小时 / 每周额度的使用百分比，mod 直接读取，不额外花额度。
