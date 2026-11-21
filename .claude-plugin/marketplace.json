@@ -1,0 +1,5 @@
+{
+  "name": "claude-quota-guard",
+  "owner": { "name": "starrythm" },
+  "plugins": [{ "name": "quota-guard", "source": "./" }]
+}
