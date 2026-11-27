@@ -326,6 +326,7 @@ test('其他会话拿到的读数更新：用最新的那个，回合进行中�
 test('读数滞后时按消耗速度推算现在的用量', async ($: any, on: any) => {
   const w = world(on, 80)
   await start($)
+  await $.turn.start({ turnId: 't1', text: '干活' }) // 本会话正在跑
   await measure($, limits(80))
   await w.clock.advance(120000)
   w.setLimits(limits(86))
@@ -333,6 +334,19 @@ test('读数滞后时按消耗速度推算现在的用量', async ($: any, on: a
   await w.clock.advance(120000) // 之后两分钟没有新读数
   const r = await $.command.run({ command: 'quota', args: '' })
   expect(r.text).toContain('读数 86%，按消耗速度估计现在约 90%')
+})
+
+test('没有会话在跑时不按旧的消耗速度外推，提示条不会虚高', async ($: any, on: any) => {
+  const w = world(on, 80)
+  await start($)
+  await measure($, limits(80))
+  await w.clock.advance(120000)
+  w.setLimits(limits(86))
+  await measure($, limits(86)) // 刚才跑得很快：每分钟 2%
+  await w.clock.advance(8 * 60e3) // 之后谁都没在跑（本会话空闲，账本里也没有在跑的会话）
+  const r = await $.command.run({ command: 'quota', args: '' })
+  expect(r.text).toContain('读数 86%（')
+  expect(r.text).not.toContain('估计现在约')
 })
 
 test('本会话手里的旧读数不会盖掉其他会话更新的读数，消耗速度不会被算成每分钟几十个百分点', async ($: any, on: any) => {

@@ -392,11 +392,12 @@ function mergeWins(ws: Win[]): boolean {
   return moved
 }
 
-function burnPerMin(kind: string): number {
+// 最近的消耗速度；最新的样本已超过 15 分钟（大家都停了），就当作 0
+function burnPerMin(kind: string, t: number): number {
   const ss = samples[kind] ?? []
   const a = ss[0]
   const b = ss[ss.length - 1]
-  if (!a || !b || ss.length < 2) return 0
+  if (!a || !b || ss.length < 2 || t - b.t > 15 * 60e3) return 0
   const mins = (b.t - a.t) / 60000
   if (mins < 1) return 0
   const v = Math.max(0, (b.pct - a.pct) / Math.max(mins, BURN_MIN_SPAN_MIN))
@@ -476,16 +477,20 @@ function evaluate(t: number): { items: Item[]; b: Item } | null {
   if (!ws.length) return null
   const E = estimates()
   // 其他正在跑的会话到检查点时也要各自收尾、压缩：它们报在账本里的预留一并算上
-  const othersUsd = activePeers(t).reduce((s, p) => s + p.reserveUsd, 0)
+  const others = activePeers(t)
+  const othersUsd = others.reduce((s, p) => s + p.reserveUsd, 0)
+  const consuming = turnRunning || t - lastStepAt < 3 * 60e3 || others.length > 0
   const items = ws.map((w) => {
     const k = boundK(w.kind, cal.k[w.kind] ?? DEFAULT_K[w.kind] ?? 1)
     // 消耗速度来自额度百分比本身，已经包含所有会话（以及网页端）的消耗
-    const burstPct = Math.max(3 * E.stepUsd * k, burnPerMin(w.kind) * 2)
+    const burn = burnPerMin(w.kind, t)
+    const burstPct = Math.max(3 * E.stepUsd * k, burn * 2)
     const reservePct = (2 * E.stepUsd + E.compactUsd + othersUsd) * k + burstPct + 2
     const stopAt = settings.stopAt ?? clamp(100 - reservePct, 60, 97)
-    // 读数只在有响应时才更新：按最近的消耗速度推算到现在（最多推 10 分钟）
-    const age = w.at ? Math.min(Math.max(0, t - w.at), 10 * 60e3) : 0
-    const pct = r1(Math.min(100, w.pct + burnPerMin(w.kind) * age / 60000))
+    // 读数只在有响应时才更新：有会话正在跑时，按最近的消耗速度推算到现在（最多推 10 分钟）；
+    // 没有会话在跑时用量基本不涨，不外推（否则空闲时会凭旧速度虚高好几个百分点）
+    const age = consuming && w.at ? Math.min(Math.max(0, t - w.at), 10 * 60e3) : 0
+    const pct = r1(Math.min(100, w.pct + burn * age / 60000))
     const margin = stopAt - pct
     return {
       read: w.pct, kind: w.kind, pct, resetsAt: w.resetsAt, stopAt, reservePct, margin,
