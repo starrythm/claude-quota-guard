@@ -1008,6 +1008,10 @@ export const register: Register = (on) => {
         const mdl = u.model || e.model || curModel
         spent += usdOf(u, mdl)
         lastStepAt = await $.clock.now()
+        // 引擎只在额度跨过整数百分点时才发 session.measure：每次响应都用 session.usage() 确认一下读数还是新的，
+        // 否则 92% 会一直被当成几分钟前的旧读数，按消耗速度外推出 96% 而提前暂停
+        const ch = absorb(await $.session.usage(), lastStepAt, lastStepAt)
+        if (ch.length) await $.store.set('cal', mergeCal((await $.store.get('cal')) as Cal | undefined, ch))
         if (e.agentId === undefined) {
           curModel = mdl
           curEffort = e.effort === undefined ? '' : String(e.effort)
@@ -1023,8 +1027,8 @@ export const register: Register = (on) => {
     const t = await $.clock.now()
     if (st.phase === 'active') {
       try {
-        // session.usage() 给的是本会话最后一次响应时的读数，可能已经落后几分钟：不当作“现在”的读数
-        const ch = absorb(await $.session.usage(), t, 0)
+        // session.usage() 给的是本会话最后一次响应时的读数：按那次响应的时间算，不当作“现在”的读数
+        const ch = absorb(await $.session.usage(), t, lastStepAt)
         if (ch.length) await $.store.set('cal', mergeCal((await $.store.get('cal')) as Cal | undefined, ch))
       } catch { /* ignore */ }
       const b = crossing(t)

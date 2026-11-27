@@ -336,6 +336,34 @@ test('读数滞后时按消耗速度推算现在的用量', async ($: any, on: a
   expect(r.text).toContain('读数 86%，按消耗速度估计现在约 90%')
 })
 
+test('读数停在同一个整数百分点时，每次响应都确认读数是新的，不会外推出虚高的用量而提前暂停', async ($: any, on: any) => {
+  const w = world(on, 87)
+  on('turn.step', async function* (_: any, e: any) {
+    return {
+      turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use',
+      usage: { model: 'claude-opus-5-5', input_tokens: 500, output_tokens: 800, cache_read_input_tokens: 100000, cache_creation_input_tokens: 2000 },
+    }
+  })
+  await start($)
+  await $.turn.start({ turnId: 't1', text: '干活' })
+  await measure($, limits(87))
+  await w.clock.advance(5 * 60e3)
+  w.setLimits(limits(92))
+  await measure($, limits(92)) // 5 分钟涨了 5 个百分点：每分钟 1%
+  // 之后 6 分钟一直在调用模型，但用量没跨过下一个整数，引擎不再发 session.measure
+  for (let i = 0; i < 6; i++) {
+    await w.clock.advance(60e3)
+    const s = $.turn.step({ turnId: 't1', index: i, model: 'claude-opus-5-5', effort: 'high', messageCount: 10 })
+    for await (const _chunk of s) { /* 读完整个流 */ }
+    await s.result
+  }
+  const r = await $.command.run({ command: 'quota', args: '' })
+  expect(r.text).toContain('读数 92%')
+  expect(r.text).not.toContain('估计现在约 9')
+  const ok = await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(JSON.stringify(ok)).not.toContain('暂停')
+})
+
 test('没有会话在跑时不按旧的消耗速度外推，提示条不会虚高', async ($: any, on: any) => {
   const w = world(on, 80)
   await start($)

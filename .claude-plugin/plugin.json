@@ -1,6 +1,6 @@
 {
   "name": "quota-guard",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "license": "MIT",
   "description": "额度守卫：5 小时额度或每周额度（分别计算）快封顶时，按每次调用的实测用量算出检查点提前暂停，压缩会话并把摘要里的检查点存档，额度重置后接着做。",
   "types": "./types/index.d.ts"
